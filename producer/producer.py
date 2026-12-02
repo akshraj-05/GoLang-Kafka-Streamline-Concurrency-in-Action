@@ -1,9 +1,12 @@
 from confluent_kafka import Producer
 import json
+from pathlib import Path
 
-f = open('C:/Users/akshraj.chavda/Internship/Go/project/Go_Project/userData.json')
-data = json.load(f)
-f.close()
+# userData.json sits in the repository root, one level above this folder
+DATA_FILE = Path(__file__).resolve().parent.parent / 'userData.json'
+
+with open(DATA_FILE) as f:
+    data = json.load(f)
 
 KAFKA_PRODUCER_CONFIGURATION = {
     'bootstrap.servers': 'localhost:9092',

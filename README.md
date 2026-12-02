@@ -88,6 +88,8 @@ go mod download
 go run .
 ```
 
+The app reads `config.yaml` from the current directory; set `CONFIG_PATH` to point at another file.
+
 ### 5. Run the Python producer
 
 Install the producer dependency:
@@ -102,7 +104,7 @@ Then run:
 python producer/producer.py
 ```
 
-**Before running the producer:** the current `producer.py` contains a machine-specific absolute path to `userData.json`. Update that path to the location of the checked-in sample data on your machine. The producer is configured for `localhost:9092` and the `userKafka` topic.
+The producer reads `userData.json` from the repository root (the path is resolved relative to `producer.py`, so it works from any directory). It is configured for `localhost:9092` and the `userKafka` topic.
 
 ## Data format
 

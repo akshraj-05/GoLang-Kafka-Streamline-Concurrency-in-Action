@@ -16,7 +16,14 @@ type Config struct {
 // ApplyConfig reads data from config.yaml file , parse it and return Broker, Topic and GroupID
 func ApplyConfig() (string, string, string, error) {
 
-	f, err := os.ReadFile("C:/Users/akshraj.chavda/Internship/Go/project/Go_Project/config.yaml")
+	// Reads config.yaml from the working directory (run from the repository root).
+	// Set CONFIG_PATH to use a different file.
+	path := os.Getenv("CONFIG_PATH")
+	if path == "" {
+		path = "config.yaml"
+	}
+
+	f, err := os.ReadFile(path)
 	if err != nil {
 		return "", "", "",
 			fmt.Errorf("failed to read config file: %w", err)

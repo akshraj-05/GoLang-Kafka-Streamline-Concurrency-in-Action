@@ -14,10 +14,7 @@
 
 <a href="#quick-start">Quick start</a> ·
 <a href="#screens">Screens</a> ·
-<a href="#how-it-works">How it works</a> ·
-<a href="#data-format">Data format</a> ·
-<a href="#configuration">Configuration</a> ·
-<a href="#limits">Limits</a>
+<a href="#configuration">Configuration</a>
 
 </div>
 
@@ -87,47 +84,6 @@ MongoDB holds 11 users: the 10 sample users and the one valid record. The reject
 
 <img src="docs/images/mongodb.png" alt="mongosh table of the 11 users stored in userDB.user">
 
-## How it works
-
-```mermaid
-flowchart LR
-  A[Python producer] -->|JSON messages| K[(Kafka topic: userKafka)]
-  K --> B[Go consumer group]
-  B -->|authCh| C[Validation]
-  C -->|dataCh| D[MongoDB writer]
-  D --> E[(userDB.user)]
-```
-
-`main.go` starts three goroutines and waits for an interrupt:
-
-1. **Consumer** ([consumer/consumer.go](consumer/consumer.go)) joins the Kafka consumer group and passes each message to `authCh`.
-2. **Validator** ([validate/validate.go](validate/validate.go)) decodes the JSON into a `User`, rejects records with missing or badly formatted fields, and passes the rest to `dataCh`.
-3. **Writer** ([model/model.go](model/model.go)) skips users whose email or mobile number already exists, inserts new ones into `userDB.user`, and then marks the Kafka message.
-
-On Ctrl+C the context is cancelled, each stage returns, the WaitGroup is released and the MongoDB client disconnects.
-
-## Data format
-
-Each Kafka message is one JSON user record:
-
-```json
-{
-  "id": 1,
-  "name": "Example User",
-  "age": 28,
-  "email": "user@example.com",
-  "city": "Ahmedabad",
-  "mobile": "+91 (123) 456-7890"
-}
-```
-
-| Field | Rule |
-|---|---|
-| `name`, `email`, `city`, `mobile` | Required |
-| `age` | Greater than 0 |
-| `email` | Must look like `name@domain.tld` |
-| `mobile` | `+<country code> (<3 digits>) <3 digits>-<4 digits>` |
-
 ## Configuration
 
 Kafka settings live in `config.yaml`:
@@ -146,28 +102,6 @@ groupID: group1
 | Producer broker and topic | `producer/producer.py` | `localhost:9092` / `userKafka` |
 
 The producer reads `userData.json` from the repository root and sends it 20 times, so later rounds show the duplicate check at work. 20 is a loop count, not a benchmark.
-
-## Project layout
-
-| Path | Purpose |
-|---|---|
-| `main.go` | Starts the stages and handles shutdown |
-| `consumer/` | Kafka consumer-group handler |
-| `validate/` | Field and format checks |
-| `model/` | `User` model and MongoDB storage |
-| `config/` | Loads `config.yaml` |
-| `producer/producer.py` | Sends sample records to Kafka |
-| `docker-compose.yml` | Kafka and ZooKeeper |
-| `userData.json` | Sample records |
-
-## Limits
-
-This is a learning project. Read these before reusing it:
-
-- **No tests or benchmarks yet.** No throughput or latency figures are claimed.
-- Rejected and duplicate messages are **not marked**, so Kafka may deliver them again after a restart.
-- One error from the consumer group stops the consumer; there is **no retry or dead-letter queue**.
-- The duplicate check reads and then inserts, so two copies of a user arriving at the same moment could both be saved. A unique index in MongoDB would close that gap.
 
 ## License
 

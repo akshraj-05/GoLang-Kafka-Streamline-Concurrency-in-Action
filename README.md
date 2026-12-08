@@ -1,114 +1,114 @@
-# Go + Kafka Stream Processing
+<div align="center">
 
-**A small event-ingestion pipeline that consumes user records from Kafka, validates them in Go and stores accepted records in MongoDB.**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg">
+  <img src="brand/logo.svg" alt="Go Kafka Pipeline" width="355">
+</picture>
 
-The project demonstrates a producer/consumer workflow with separate processing stages connected by Go channels.
+**Read user records from Kafka, check them in concurrent Go stages, and save the valid ones to MongoDB.**
 
-## Pipeline overview
+[![Go 1.21](https://img.shields.io/badge/Go-1.21-00add8)](go.mod)
+[![Kafka](https://img.shields.io/badge/Kafka-Sarama-00add8)](consumer/consumer.go)
+[![MongoDB](https://img.shields.io/badge/store-MongoDB-00add8)](model/model.go)
+[![License: MIT](https://img.shields.io/badge/license-MIT-00add8)](LICENSE)
+
+<a href="#quick-start">Quick start</a> ·
+<a href="#screens">Screens</a> ·
+<a href="#how-it-works">How it works</a> ·
+<a href="#data-format">Data format</a> ·
+<a href="#configuration">Configuration</a> ·
+<a href="#limits">Limits</a>
+
+</div>
+
+<img src="docs/images/pipeline.png" alt="Terminal output of the pipeline: messages received from Kafka, users saved to MongoDB, and repeated users skipped">
+
+## Why this project
+
+A pipeline that takes events from a queue usually has to read them, reject bad ones and store the rest without one slow step holding up the others. This project builds that in Go: **three goroutines connected by channels**, a Kafka consumer group at the front, and a shared context that stops every stage cleanly on Ctrl+C.
+
+## Features
+
+| | |
+|---|---|
+| **Kafka consumer group** | IBM Sarama, with broker, topic and group read from `config.yaml` |
+| **Concurrent stages** | Consumer, validator and writer run as goroutines linked by channels |
+| **Validation** | Required fields, age above 0, and regex checks for email and mobile number |
+| **No duplicate users** | Skips a record whose email or mobile number is already stored |
+| **Clean shutdown** | Context cancellation, an interrupt handler and a WaitGroup |
+| **Offsets after save** | A message is marked only after its record is inserted into MongoDB |
+| **Sample producer** | A Python script that sends `userData.json` to the topic |
+
+## Quick start
+
+You need Go 1.21 or newer, Python 3 and Docker. Start in the project folder.
+
+**1. Kafka and ZooKeeper**
+
+```bash
+docker compose up -d                  # Kafka on localhost:9092
+```
+
+**2. MongoDB**
+
+```bash
+docker run -d --name mongo -p 127.0.0.1:27017:27017 mongo:7
+```
+
+**3. Go pipeline**
+
+```bash
+go mod download
+go run .                              # reads config.yaml from this folder
+```
+
+**4. Producer** (in a second terminal)
+
+```bash
+python3 -m pip install confluent-kafka
+python3 producer/producer.py
+```
+
+The pipeline prints each message it receives, the reason for any rejected record and the ID of each user it saves. Press Ctrl+C to stop it.
+
+## Screens
+
+These come from one local run: the producer sent the 10 sample users 20 times (200 messages), then three extra records were sent by hand to show validation. In the screenshot at the top, the first 10 users are saved; from the second round on, every record is skipped as `email already registered`, so 10 were saved and 190 skipped.
+
+### Validation and shutdown
+
+A record with a bad email and one with a bad mobile number are rejected, a valid one is saved, and Ctrl+C stops every stage in order.
+
+<img src="docs/images/validation.png" alt="Pipeline output: invalid email and mobile rejected, a valid user saved, then a graceful shutdown after Ctrl+C">
+
+### What is stored
+
+MongoDB holds 11 users: the 10 sample users and the one valid record. The rejected and duplicate messages are not stored.
+
+<img src="docs/images/mongodb.png" alt="mongosh table of the 11 users stored in userDB.user">
+
+## How it works
 
 ```mermaid
 flowchart LR
   A[Python producer] -->|JSON messages| K[(Kafka topic: userKafka)]
   K --> B[Go consumer group]
-  B -->|authCh| C[User validation]
-  C -->|dataCh| D[MongoDB persistence]
+  B -->|authCh| C[Validation]
+  C -->|dataCh| D[MongoDB writer]
   D --> E[(userDB.user)]
 ```
 
-The Go application starts three concurrent stages:
+`main.go` starts three goroutines and waits for an interrupt:
 
-1. **Consumer** — reads messages from a Kafka consumer group.
-2. **Validator** — checks required user fields and email/mobile formats.
-3. **Persistence** — checks for an existing email or mobile number and inserts new users into MongoDB.
+1. **Consumer** ([consumer/consumer.go](consumer/consumer.go)) joins the Kafka consumer group and passes each message to `authCh`.
+2. **Validator** ([validate/validate.go](validate/validate.go)) decodes the JSON into a `User`, rejects records with missing or badly formatted fields, and passes the rest to `dataCh`.
+3. **Writer** ([model/model.go](model/model.go)) skips users whose email or mobile number already exists, inserts new ones into `userDB.user`, and then marks the Kafka message.
 
-The stages communicate through Go channels and use a shared context for shutdown coordination.
-
-## Technology stack
-
-| Component | Technology |
-|---|---|
-| Stream broker | Apache Kafka |
-| Go client | IBM Sarama |
-| Processing | Go 1.21.6, goroutines, channels, context, WaitGroup |
-| Producer | Python, confluent-kafka |
-| Persistence | MongoDB Go Driver |
-| Configuration | YAML |
-| Local broker setup | Docker Compose |
-
-## What is implemented
-
-- Kafka consumer-group based message consumption.
-- JSON decoding into a typed `User` model.
-- Required-field checks for name, age, email, city and mobile.
-- Regex validation for email and mobile number formats.
-- Duplicate checks for email and mobile before insert.
-- MongoDB persistence to database `userDB`, collection `user`.
-- Context cancellation and goroutine coordination for shutdown.
-- Broker, topic and consumer-group configuration in `config.yaml`.
-
-## Run locally
-
-### Prerequisites
-
-- Go **1.21.6** or compatible version
-- Python with `confluent-kafka`
-- Docker and Docker Compose
-- MongoDB available at `localhost:27017`
-
-### 1. Start Kafka and ZooKeeper
-
-The repository includes a Docker Compose definition for ZooKeeper and Kafka:
-
-```bash
-docker compose up -d
-```
-
-Confirm that Kafka is reachable at `localhost:9092`, matching the checked-in `config.yaml`.
-
-### 2. Start MongoDB
-
-Start a MongoDB instance listening on `localhost:27017`. The Go application connects to this address and writes to `userDB.user`.
-
-### 3. Review configuration
-
-Edit `config.yaml` for your local Kafka broker, topic and consumer group:
-
-```yaml
-broker: localhost:9092
-topic: userKafka
-groupID: group1
-```
-
-### 4. Run the Go consumer pipeline
-
-From the repository root:
-
-```bash
-go mod download
-go run .
-```
-
-The app reads `config.yaml` from the current directory; set `CONFIG_PATH` to point at another file.
-
-### 5. Run the Python producer
-
-Install the producer dependency:
-
-```bash
-python -m pip install confluent-kafka
-```
-
-Then run:
-
-```bash
-python producer/producer.py
-```
-
-The producer reads `userData.json` from the repository root (the path is resolved relative to `producer.py`, so it works from any directory). It is configured for `localhost:9092` and the `userKafka` topic.
+On Ctrl+C the context is cancelled, each stage returns, the WaitGroup is released and the MongoDB client disconnects.
 
 ## Data format
 
-The consumer expects JSON user records with these fields:
+Each Kafka message is one JSON user record:
 
 ```json
 {
@@ -121,33 +121,54 @@ The consumer expects JSON user records with these fields:
 }
 ```
 
-The mobile value must match the validation format implemented in `validate/validate.go`: `+<country-code> (<3 digits>) <3 digits>-<4 digits>`.
+| Field | Rule |
+|---|---|
+| `name`, `email`, `city`, `mobile` | Required |
+| `age` | Greater than 0 |
+| `email` | Must look like `name@domain.tld` |
+| `mobile` | `+<country code> (<3 digits>) <3 digits>-<4 digits>` |
 
-## Repository layout
+## Configuration
+
+Kafka settings live in `config.yaml`:
+
+```yaml
+broker: localhost:9092
+topic: userKafka
+groupID: group1
+```
+
+| Setting | Where | Default |
+|---|---|---|
+| Config file path | `CONFIG_PATH` environment variable | `config.yaml` in the current folder |
+| MongoDB address | `main.go` | `mongodb://localhost:27017` |
+| Database and collection | `model/model.go` | `userDB` / `user` |
+| Producer broker and topic | `producer/producer.py` | `localhost:9092` / `userKafka` |
+
+The producer reads `userData.json` from the repository root and sends it 20 times, so later rounds show the duplicate check at work. 20 is a loop count, not a benchmark.
+
+## Project layout
 
 | Path | Purpose |
 |---|---|
-| `main.go` | Starts the pipeline and coordinates shutdown |
-| `producer/producer.py` | Sends JSON records to Kafka |
-| `consumer/consumer.go` | Kafka consumer-group handler |
-| `validate/validate.go` | Required-field and format validation |
-| `model/model.go` | User model and MongoDB persistence |
-| `config/config.go` | Loads broker, topic and group settings |
-| `config.yaml` | Local Kafka configuration |
-| `docker-compose.yml` | Kafka and ZooKeeper services |
-| `userData.json` | Sample producer input |
+| `main.go` | Starts the stages and handles shutdown |
+| `consumer/` | Kafka consumer-group handler |
+| `validate/` | Field and format checks |
+| `model/` | `User` model and MongoDB storage |
+| `config/` | Loads `config.yaml` |
+| `producer/producer.py` | Sends sample records to Kafka |
+| `docker-compose.yml` | Kafka and ZooKeeper |
+| `userData.json` | Sample records |
 
-## Metrics and current limitations
+## Limits
 
-This repository does not currently include a reproducible throughput or latency benchmark, automated test suite, or measured failure-recovery results. No messages-per-second or processing-latency claims are made here.
+This is a learning project. Read these before reusing it:
 
-A few implementation details to be aware of:
-
-- The producer currently uses a hard-coded local file path; update it before running on another machine.
-- The producer sends the sample data in a loop of **20 iterations**. This is a configured loop count, not a throughput benchmark.
-- The consumer/persistence code marks a Kafka message after a successful MongoDB insert. Duplicate and validation-failure paths currently continue without marking the message in the shown implementation.
-- The current pipeline is a learning/demo implementation; review retry, offset, error handling and shutdown behaviour before using it for production workloads.
+- **No tests or benchmarks yet.** No throughput or latency figures are claimed.
+- Rejected and duplicate messages are **not marked**, so Kafka may deliver them again after a restart.
+- One error from the consumer group stops the consumer; there is **no retry or dead-letter queue**.
+- The duplicate check reads and then inserts, so two copies of a user arriving at the same moment could both be saved. A unique index in MongoDB would close that gap.
 
 ## License
 
-No license file or explicit reuse terms were confirmed during this README update. Contact the repository owner before redistributing the code.
+[MIT](LICENSE) © 2026 Akshraj Chavda.
